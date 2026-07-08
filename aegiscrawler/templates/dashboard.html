@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AegisCrawler Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+</head>
+<body>
+<div class="wrap">
+  <div class="win">
+    <div class="win-bar">
+      <span class="tl" style="background:#e0645d"></span>
+      <span class="tl" style="background:#e6b34d"></span>
+      <span class="tl" style="background:#5bb56a"></span>
+      <span class="win-title">AegisCrawler — localhost:8080 · onion-storage: connected</span>
+    </div>
+    <div class="app">
+      <div class="app-head">
+        <div class="app-brand">
+          <span class="logo">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#dfeaf7" stroke-width="2"><path d="M12 2l8 3v6c0 5-3.4 8.5-8 11-4.6-2.5-8-6-8-11V5z"/></svg>
+          </span>AegisCrawler
+        </div>
+        <div class="app-status"><span class="pulse"></span><span id="status">TOR ACTIVE · session live</span></div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tab active" data-view="collect">Live Collection</span>
+        <span class="tab" data-view="extract">Live Extraction</span>
+        <span class="tab" data-view="records">Structured Records</span>
+        <span class="tab" data-view="cooccur">Co-occurrence</span>
+      </div>
+
+      <!-- LIVE COLLECTION -->
+      <div class="view active" id="view-collect">
+        <div class="metrics">
+          <div class="metric"><div class="m-v g" id="c-logs">0</div><div class="m-l">Logs collected</div></div>
+          <div class="metric"><div class="m-v" id="c-sources">0</div><div class="m-l">Sources</div></div>
+          <div class="metric"><div class="m-v a">JSON</div><div class="m-l">Output format</div></div>
+          <div class="metric"><div class="m-v g">100%</div><div class="m-l">Hashed on write</div></div>
+        </div>
+        <div class="console" id="collect-console">
+          <div class="cline"><span class="arw">→</span> streaming crawler output to localhost:8080 · format=json</div>
+        </div>
+      </div>
+
+      <!-- LIVE EXTRACTION -->
+      <div class="view" id="view-extract">
+        <div class="searchbar">
+          <span class="lbl">query &gt;</span>
+          <div class="searchbox"><input id="q" type="text" placeholder='keyword: "ransomware-as-a-service"   scope: dark_web   mode: passive'></div>
+          <button class="btn" id="extract-btn">Extract</button>
+        </div>
+        <div class="metrics">
+          <div class="metric"><div class="m-v g" id="e-matches">0</div><div class="m-l">Matches found</div></div>
+          <div class="metric"><div class="m-v" id="e-pages">0</div><div class="m-l">Records scanned</div></div>
+          <div class="metric"><div class="m-v a">passive</div><div class="m-l">Mode</div></div>
+          <div class="metric"><div class="m-v g">Tor</div><div class="m-l">Routed</div></div>
+        </div>
+        <div class="rows" id="extract-rows"></div>
+      </div>
+
+      <!-- STRUCTURED RECORDS -->
+      <div class="view" id="view-records">
+        <div class="metrics">
+          <div class="metric"><div class="m-v g" id="r-records">0</div><div class="m-l">Records</div></div>
+          <div class="metric"><div class="m-v" id="r-domains">0</div><div class="m-l">Unique domains</div></div>
+          <div class="metric"><div class="m-v a" id="r-cats">0</div><div class="m-l">Keyword categories</div></div>
+          <div class="metric"><div class="m-v g">MD5+SHA256</div><div class="m-l">Per record</div></div>
+        </div>
+        <div class="subhead">click a record to view its forensic detail · source: onion-storage/dark_web_dataset.csv</div>
+        <div class="rows" id="records-rows"></div>
+        <div class="detail" id="records-detail"></div>
+      </div>
+
+      <!-- CO-OCCURRENCE -->
+      <div class="view" id="view-cooccur">
+        <div class="subhead">NLP co-occurrence · source: onion-storage/dark_web_dataset.csv</div>
+        <div class="cooccur-body">
+          <div class="cooccur-graph" id="cooccur-graph"></div>
+          <div class="cooccur-side">
+            <div class="cs-title">Strongest pairings</div>
+            <div id="pairs"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-foot">
+        <span id="foot-left">output: JSON · destination: onion-storage/dark_web_dataset · hashed on write</span>
+        <span class="ok">● integrity verified</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CATCOLORS = {
+  "ransomware/malware":"#d76a60","stolen credentials / data breach":"#5b90c4",
+  "hacking tools / exploits":"#b083c6","drug marketplace":"#5cb185",
+  "cryptocurrency / mixing":"#e2b155","counterfeit / fraud":"#6fb0b0","weapons / firearms":"#c98a3f"
+};
+function esc(s){return (s||"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
+
+// Tab switching
+document.querySelectorAll('.tab').forEach(t=>{
+  t.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('view-'+t.dataset.view).classList.add('active');
+  });
+});
+
+let RECORDS=[];
+
+async function loadAll(){
+  RECORDS = await (await fetch('/api/records')).json();
+  const summary = await (await fetch('/api/summary')).json();
+  renderCollect(RECORDS);
+  renderRecords(RECORDS, summary);
+  renderExtract(RECORDS.slice(0,3));
+  document.getElementById('e-matches').textContent = RECORDS.length;
+  document.getElementById('e-pages').textContent = summary.total_records;
+  await renderCooccur();
+}
+
+function recordRow(rec, idx){
+  const hits = (rec.keyword_hits||[]).map(h=>`<mark>${esc(h)}</mark>`).join(', ');
+  const cats = (rec.categories||[]).map(c=>`<span class="tag cat">${esc(c)}</span>`).join('');
+  return `<div class="r" data-idx="${idx}">
+    <div class="rk">${String(rec.log_id||idx+1).padStart(2,'0')}</div>
+    <div>
+      <div class="rurl">${esc(rec.source)}</div>
+      <div class="rsnip">${esc(rec.title)} ${hits?('· '+hits):''}</div>
+      <div class="rmeta">${cats}<span class="tag hash">SHA-256 ✓</span><span class="tag">${esc(rec.timestamp)}</span></div>
+    </div>
+    <div class="rside"><div class="conf">✓</div><div class="plat">${esc((rec.storage||'').split('/')[0])}</div></div>
+  </div>`;
+}
+
+function renderCollect(records){
+  const el=document.getElementById('collect-console');
+  document.getElementById('c-logs').textContent=records.length;
+  document.getElementById('c-sources').textContent=new Set(records.map(r=>r.source)).size;
+  let html='<div class="cline"><span class="arw">→</span> streaming crawler output to localhost:8080 · format=json</div>';
+  records.slice(0,3).forEach(rec=>{
+    html+=`<div class="cline"><span class="ts">[${esc((rec.timestamp||'').slice(11,19))}]</span> <span class="ok">✓</span> log #${rec.log_id} written to onion-storage</div>`;
+    html+=`<div class="json"><pre>{
+  <span class="k">"log_id"</span><span class="p">:</span> <span class="n">${rec.log_id}</span><span class="p">,</span>
+  <span class="k">"source"</span><span class="p">:</span> <span class="s">"${esc(rec.source)}"</span><span class="p">,</span>
+  <span class="k">"title"</span><span class="p">:</span> <span class="s">"${esc(rec.title)}"</span><span class="p">,</span>
+  <span class="k">"category"</span><span class="p">:</span> <span class="cat">"${esc((rec.categories||[])[0]||'')}"</span><span class="p">,</span>
+  <span class="k">"keyword_hits"</span><span class="p">:</span> <span class="p">[</span>${(rec.keyword_hits||[]).map(h=>`<span class="s">"${esc(h)}"</span>`).join('<span class="p">, </span>')}<span class="p">],</span>
+  <span class="k">"timestamp"</span><span class="p">:</span> <span class="s">"${esc(rec.timestamp)}"</span><span class="p">,</span>
+  <span class="k">"sha256"</span><span class="p">:</span> <span class="s">"${esc((rec.sha256||'').slice(0,12))}..."</span><span class="p">,</span>
+  <span class="k">"storage"</span><span class="p">:</span> <span class="s">"${esc(rec.storage)}"</span>
+<span class="p">}</span></pre></div>`;
+  });
+  el.innerHTML=html;
+}
+
+function renderExtract(records){
+  document.getElementById('extract-rows').innerHTML=records.map((r,i)=>recordRow(r,i)).join('');
+}
+
+function renderRecords(records, summary){
+  document.getElementById('r-records').textContent=records.length;
+  document.getElementById('r-domains').textContent=summary.unique_sources;
+  document.getElementById('r-cats').textContent=Object.keys(summary.categories||{}).length;
+  const rows=document.getElementById('records-rows');
+  rows.innerHTML=records.map((r,i)=>recordRow(r,i)).join('');
+  rows.querySelectorAll('.r').forEach(row=>{
+    row.addEventListener('click',()=>showDetail(records[parseInt(row.dataset.idx)]));
+  });
+}
+
+function showDetail(rec){
+  const el=document.getElementById('records-detail');
+  el.innerHTML=`<div class="detail-card">
+    <div class="detail-title">Forensic detail — log #${rec.log_id}</div>
+    <div class="detail-grid">
+      <span class="dk">source</span><span class="dv">${esc(rec.source)}</span>
+      <span class="dk">title</span><span class="dv">${esc(rec.title)}</span>
+      <span class="dk">categories</span><span class="dv amber">${esc((rec.categories||[]).join(', '))}</span>
+      <span class="dk">keyword_hits</span><span class="dv">${esc((rec.keyword_hits||[]).join(', '))}</span>
+      <span class="dk">timestamp (ISO 8601)</span><span class="dv">${esc(rec.timestamp)}</span>
+      <span class="dk">MD5</span><span class="dv green">${esc(rec.md5)}</span>
+      <span class="dk">SHA-256</span><span class="dv green">${esc(rec.sha256)}</span>
+      <span class="dk">storage</span><span class="dv">${esc(rec.storage)}</span>
+      <span class="dk">chain of custody</span><span class="dv green">logged · integrity verified</span>
+    </div>
+  </div>`;
+  el.classList.add('open');
+  el.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+document.getElementById('extract-btn').addEventListener('click',async()=>{
+  const kw=document.getElementById('q').value.toLowerCase();
+  const res=await (await fetch('/api/records?keyword='+encodeURIComponent(kw))).json();
+  document.getElementById('e-matches').textContent=res.length;
+  renderExtract(res.slice(0,10));
+});
+
+async function renderCooccur(){
+  const pairs=await (await fetch('/api/cooccurrence')).json();
+  const side=document.getElementById('pairs');
+  side.innerHTML=pairs.slice(0,6).map(p=>`<div class="pairrow">
+    <span class="pdot" style="background:${CATCOLORS[p.a]||'#888'}"></span>
+    <span class="pdot" style="background:${CATCOLORS[p.b]||'#888'}"></span>
+    <span class="ptxt">${esc(p.a)} + ${esc(p.b)}</span>
+    <span class="pval">${p.count}</span>
+  </div>`).join('') || '<div class="pairrow">No co-occurrence data yet.</div>';
+  drawGraph(pairs);
+}
+
+function drawGraph(pairs){
+  const cats=[...new Set(pairs.flatMap(p=>[p.a,p.b]))].slice(0,7);
+  const cx=190,cy=190,R=135,N=cats.length;
+  const pos={};
+  cats.forEach((c,i)=>{const a=-Math.PI/2+i*2*Math.PI/N;pos[c]=[cx+R*Math.cos(a),cy+R*Math.sin(a)];});
+  const maxc=Math.max(1,...pairs.map(p=>p.count));
+  let svg=`<svg viewBox="0 0 380 380" width="100%" xmlns="http://www.w3.org/2000/svg">`;
+  pairs.forEach(p=>{
+    if(!pos[p.a]||!pos[p.b])return;
+    const[x1,y1]=pos[p.a],[x2,y2]=pos[p.b];
+    const w=1+p.count/maxc*7, o=0.2+p.count/maxc*0.5;
+    svg+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4a6fa5" stroke-width="${w}" stroke-opacity="${o}"/>`;
+  });
+  cats.forEach(c=>{const[x,y]=pos[c];
+    svg+=`<circle cx="${x}" cy="${y}" r="12" fill="${CATCOLORS[c]||'#888'}" stroke="#0a1120" stroke-width="2.5"/>`;
+    const a=Math.atan2(y-cy,x-cx);const lx=cx+(R+28)*Math.cos(a),ly=cy+(R+28)*Math.sin(a);
+    svg+=`<text x="${lx}" y="${ly+4}" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="600" fill="#c3cee0">${esc(c.split(' ')[0])}</text>`;
+  });
+  svg+=`</svg>`;
+  document.getElementById('cooccur-graph').innerHTML=svg;
+}
+
+loadAll();
+</script>
+</body>
+</html>
